@@ -1,0 +1,14 @@
+{
+    "Apple": {
+        "Apple_Black_rot": 620,
+        "Apple_healthy": 1640,
+        "Apple_rust": 275,
+        "Apple_scab": 629
+    },
+    "Grape": {
+        "Grape_Black_rot": 1178,
+        "Grape_Esca": 1382,
+        "Grape_healthy": 422,
+        "Grape_spot": 1075
+    }
+}
