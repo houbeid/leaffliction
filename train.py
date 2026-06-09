@@ -12,36 +12,22 @@ from torchvision import models, transforms
 
 
 VALID_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.JPG', '.JPEG', '.PNG')
-
-# Nombre d'images augmentées par image originale
 NUM_AUGMENT = 5
 AUGMENTED_DIR = "augmented"
-
-# ── Dataset et DataLoader settings ──
-IMAGE_SIZE = 224    # taille d'entrée de ResNet
-BATCH_SIZE = 32     # nombre d'images par batch
-TRAIN_SPLIT = 0.8    # 80% train, 20% validation
-
-# ── Modèle settings ──
-# DEVICE : utilise le GPU si disponible, sinon CPU
-# cuda = GPU NVIDIA
-# cpu  = processeur normal
+IMAGE_SIZE = 224
+BATCH_SIZE = 32
+TRAIN_SPLIT = 0.8
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-# ── Entraînement settings ──
-EPOCHS = 20      # nombre de passes sur tout le dataset
-LEARNING_RATE = 0.001   # vitesse d'apprentissage
+EPOCHS = 20
+LEARNING_RATE = 0.001
 
-# ── Sauvegarde settings ──
+
 OUTPUT_ZIP = "model.zip"
 MODEL_FILE = "model.pth"
 CLASSES_FILE = "classes.json"
 STATS_FILE = "training_stats.json"
 
-
-# ============================================================
-#  SCAN DATASET
-# ============================================================
 
 def scan_dataset(source_folder):
     """
@@ -61,8 +47,8 @@ def scan_dataset(source_folder):
         print(f"[ERROR] Dossier introuvable : {source_folder}")
         sys.exit(1)
 
-    image_paths = []   # liste de (chemin, label)
-    classes = set()  # ensemble des classes trouvées
+    image_paths = []
+    classes = set()
 
     # ── Niveau 1 : dossiers plantes (Apple, Grape) ──
     for plant in sorted(os.listdir(source_folder)):
@@ -88,97 +74,30 @@ def scan_dataset(source_folder):
                     full_path = os.path.join(label_path, filename)
                     image_paths.append((full_path, label))
 
-    # Convertir en liste triée
     classes = sorted(list(classes))
-
-    # ── Créer le mapping label → index ──
-    # Le modèle ne comprend pas les strings
-    # Il faut convertir les labels en nombres :
-    # 'Apple_healthy'   → 0
-    # 'Apple_Black_rot' → 1
-    # 'Apple_rust'      → 2
-    # ...
     label_to_idx = {label: idx for idx, label in enumerate(classes)}
-
     return image_paths, classes, label_to_idx
 
 
-# ============================================================
-#  AUGMENTATION
-# ============================================================
-
 def augment_images(image_paths, classes, augmented_dir):
-    """
-    Crée des versions augmentées de chaque image.
 
-    Pourquoi augmenter ?
-    12 000 images c'est peu pour un CNN.
-    On crée des variantes artificielles pour que le modèle
-    apprenne à reconnaître les maladies peu importe :
-    → l'orientation de la feuille
-    → la luminosité de la photo
-    → le contraste de la caméra
-
-    Les 5 transformations appliquées :
-      1. Flip horizontal  → miroir gauche/droite
-      2. Flip vertical    → miroir haut/bas
-      3. Rotation 90°     → tourne d'un quart de tour
-      4. Luminosité       → simule différents éclairages
-      5. Rotation 45°     → tourne légèrement
-
-    Résultat :
-      12 000 images originales
-      × 5 augmentations
-      = 60 000 nouvelles images
-      + 12 000 originales
-      = 72 000 images au total
-
-    Input :
-      image_paths   : liste de (chemin, label)
-      classes       : liste des classes
-      augmented_dir : dossier où sauvegarder
-
-    Output :
-      all_paths : liste de (chemin, label)
-                  contient originales + augmentées
-    """
     print("\n[INFO] Augmentation des images...")
     print(f"       → {NUM_AUGMENT} images augmentées par originale")
 
     for cls in classes:
         os.makedirs(os.path.join(augmented_dir, cls), exist_ok=True)
 
-    # ── Définir les 5 transformations ──
-    # Chaque transformation = une façon différente de modifier l'image
     augment_list = [
-
-        # 1. Flip horizontal — miroir gauche/droite
-        # Simule une feuille photographiée de l'autre côté
         transforms.RandomHorizontalFlip(p=1.0),
-
-        # 2. Flip vertical — miroir haut/bas
-        # Simule une feuille à l'envers
         transforms.RandomVerticalFlip(p=1.0),
 
-        # 3. Rotation 90°
-        # Simule une photo prise avec la caméra tournée
         transforms.RandomRotation(degrees=(90, 90)),
-
-        # 4. Luminosité + Contraste
-        # Simule différentes conditions d'éclairage
-        # brightness=0.4 → luminosité peut varier de ±40%
-        # contrast=0.4   → contraste peut varier de ±40%
         transforms.ColorJitter(brightness=0.4, contrast=0.4),
-
-        # 5. Rotation 45° + flip horizontal
-        # Combinaison de deux transformations
         transforms.Compose([
             transforms.RandomRotation(degrees=45),
             transforms.RandomHorizontalFlip(p=1.0),
         ]),
     ]
-
-    # On commence avec les images originales
     all_paths = list(image_paths)
     aug_count = 0
 
@@ -196,9 +115,6 @@ def augment_images(image_paths, classes, augmented_dir):
 
                 # Appliquer la transformation
                 aug_img = transform(img)
-
-                # Construire le nom du fichier augmenté
-                # Ex: "image1_aug0.jpg"
                 aug_name = f"{name}_aug{i}{ext}"
                 aug_path = os.path.join(augmented_dir, label, aug_name)
 
@@ -219,39 +135,7 @@ def augment_images(image_paths, classes, augmented_dir):
     return all_paths
 
 
-# ============================================================
-#  DATASET ET DATALOADER
-# ============================================================
-
 class LeafDataset(Dataset):
-    """
-    Dataset PyTorch pour les images de feuilles.
-
-    Un Dataset dit à PyTorch comment charger UNE image :
-      __len__()     → combien d'images au total ?
-      __getitem__() → charge l'image i et retourne (tensor, label_index)
-
-    Le pipeline de transformation :
-      1. Resize 224×224  → taille d'entrée de ResNet
-      2. ToTensor        → convertit PIL Image en tensor
-                           valeurs 0→255 deviennent 0.0→1.0
-                           shape (H,W,C) devient (C,H,W)
-      3. Normalize       → normalise avec les stats ImageNet
-                           ResNet a été entraîné avec ces valeurs
-                           on utilise les mêmes pour le transfer learning
-
-    Pourquoi normaliser avec les stats ImageNet ?
-      ResNet a appris sur des millions d'images normalisées
-      avec mean=[0.485, 0.456, 0.406] et std=[0.229, 0.224, 0.225]
-      Si on lui donne des images avec une normalisation différente
-      les features extraites seront incorrectes
-      → on utilise les mêmes stats pour que ResNet fonctionne bien
-
-    label_to_idx convertit les labels en nombres :
-      "Apple_healthy"   → 0
-      "Apple_Black_rot" → 1
-      ...
-    """
 
     def __init__(self, image_paths, label_to_idx):
         """
@@ -285,21 +169,9 @@ class LeafDataset(Dataset):
         ])
 
     def __len__(self):
-        """
-        Retourne le nombre total d'images.
-        PyTorch appelle cette méthode pour savoir
-        combien de fois itérer.
-        """
         return len(self.image_paths)
 
     def __getitem__(self, idx):
-        """
-        Charge UNE image et retourne (tensor, label_index).
-        PyTorch appelle cette méthode automatiquement
-        pour chaque image dans le DataLoader.
-
-        idx : index de l'image à charger (0 → len-1)
-        """
         img_path, label = self.image_paths[idx]
 
         # Charger l'image avec PIL
@@ -317,35 +189,6 @@ class LeafDataset(Dataset):
 
 
 def create_dataloaders(all_paths, label_to_idx):
-    """
-    Divise les données en train/val et crée les DataLoaders.
-
-    Pourquoi diviser en train et validation ?
-      Train set   : le modèle apprend sur ces images
-      Val set     : on vérifie si le modèle généralise bien
-                    sur des images qu'il n'a jamais vues
-      → évite l'overfitting (apprendre par cœur sans comprendre)
-
-    Pourquoi mélanger (shuffle) ?
-      Sans shuffle : le modèle voit d'abord toutes les images
-                     Apple_healthy, puis Apple_Black_rot...
-                     → il se souvient de l'ordre, pas des patterns
-      Avec shuffle : ordre aléatoire à chaque epoch
-                     → le modèle apprend vraiment les features
-
-    Le DataLoader regroupe les images en batches :
-      BATCH_SIZE=32 → envoie 32 images en même temps au modèle
-      → plus efficace que image par image
-      → le GPU traite 32 images en parallèle
-
-    Input :
-      all_paths    : liste de (chemin, label)
-      label_to_idx : dict {label: index}
-
-    Output :
-      train_loader : DataLoader pour l'entraînement
-      val_loader   : DataLoader pour la validation
-    """
 
     # Mélanger tous les chemins aléatoirement
     indices = list(range(len(all_paths)))
@@ -393,72 +236,17 @@ def create_dataloaders(all_paths, label_to_idx):
     return train_loader, val_loader
 
 
-# ============================================================
-#  MODÈLE RESNET18
-# ============================================================
-
 def build_model(num_classes):
-    """
-    Construit ResNet18 avec Transfer Learning.
-
-    Qu'est-ce que ResNet18 ?
-      ResNet18 = Residual Network avec 18 couches Conv
-      Pré-entraîné sur ImageNet (1 million d'images, 1000 classes)
-      Il sait déjà détecter : bords, textures, formes, objets...
-
-    Transfer Learning — comment ça marche :
-      1. On charge ResNet18 pré-entraîné
-         → ses filtres Conv sont déjà optimisés
-         → ils savent extraire des features visuelles
-
-      2. On GÈLE toutes les couches Conv
-         requires_grad = False
-         → le backpropagation calcule le gradient
-           mais l'optimizer ne met pas à jour ces couches
-         → on garde les features déjà apprises sur ImageNet
-
-      3. On remplace la dernière couche FC
-         Original  : Linear(512 → 1000)  (1000 classes ImageNet)
-         Nouveau   : Linear(512 → 8)     (nos 8 maladies)
-         → cette couche est libre (requires_grad = True)
-         → c'est la SEULE couche qu'on entraîne
-
-    Pourquoi ResNet18 et pas ResNet50 ?
-      ResNet18 : 11 millions de paramètres, rapide
-      ResNet50 : 25 millions de paramètres, plus lent
-      Avec 12 000 images → ResNet18 est suffisant
-      ResNet50 risquerait l'overfitting
-
-    Input :
-      num_classes : nombre de maladies (8 dans notre cas)
-
-    Output :
-      model : ResNet18 prêt pour l'entraînement
-    """
 
     print("\n[INFO] Construction du modèle ResNet18...")
     print("       → Transfer Learning depuis ImageNet")
     print(f"       → Nombre de classes : {num_classes}")
     print(f"       → Device : {DEVICE}")
-
-    # ── 1. Charger ResNet18 pré-entraîné ──
-    # weights=IMAGENET1K_V1 : charge les poids entraînés sur ImageNet
     model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
-
-    # ── 2. Geler toutes les couches Conv ──
-    # requires_grad = False → pas de mise à jour pendant backward
     for param in model.parameters():
         param.requires_grad = False
-
-    # ── 3. Remplacer la dernière couche FC ──
-    # model.fc = dernière couche fully connected de ResNet18
-    # in_features = 512 (taille du vecteur après GlobalAvgPool)
     in_features = model.fc.in_features   # = 512 pour ResNet18
     model.fc = nn.Linear(in_features, num_classes)
-    # nn.Linear initialise automatiquement les poids aléatoirement
-    # requires_grad = True par défaut → sera entraîné
-
-    # ── Envoyer le modèle sur GPU ou CPU ──
     model = model.to(DEVICE)
 
     # ── Afficher les statistiques ──
@@ -475,85 +263,15 @@ def build_model(num_classes):
     return model
 
 
-# ============================================================
-#  BOUCLE D'ENTRAÎNEMENT
-# ============================================================
-
 def train_model(model, train_loader, val_loader, num_classes):
-    """
-    Entraîne le modèle avec forward et backward passes.
-
-    Pour chaque epoch :
-      Pour chaque batch de BATCH_SIZE images :
-
-        FORWARD PASS :
-          images → model → predictions (logits)
-          logits = scores bruts avant softmax
-          shape  : (BATCH_SIZE, num_classes)
-
-        CALCUL DE LA LOSS :
-          CrossEntropyLoss compare predictions vs labels réels
-          Loss élevée  → modèle s'est trompé
-          Loss faible  → modèle a bien prédit
-
-        BACKWARD PASS :
-          loss.backward() calcule les gradients
-          → pour chaque poids : de combien faut-il le changer ?
-
-        MISE À JOUR :
-          optimizer.step() met à jour SEULEMENT la couche FC
-          → les Conv restent gelés
-
-      Après chaque epoch :
-        → évaluer sur le val set (sans backward)
-        → afficher loss et accuracy
-
-    Paramètres utilisés :
-      CrossEntropyLoss : loss standard pour classification
-                         combine softmax + log + negative likelihood
-      Adam optimizer   : ajuste automatiquement le learning rate
-                         plus efficace que SGD classique
-      StepLR scheduler : réduit le learning rate tous les 7 epochs
-                         évite de "sauter" par-dessus le minimum
-
-    Input :
-      model        : ResNet18 avec FC entraînable
-      train_loader : DataLoader du train set
-      val_loader   : DataLoader du val set
-      num_classes  : nombre de maladies (8)
-
-    Output :
-      model : modèle entraîné avec les meilleurs poids
-      stats : historique loss/accuracy par epoch
-    """
-
-    # ── Loss function ──
-    # CrossEntropyLoss :
-    # 1. applique softmax sur les logits → probabilités
-    # 2. calcule -log(probabilité de la bonne classe)
-    # Ex : prédiction [0.8, 0.1, 0.1] label=0 → loss = -log(0.8) = 0.22
-    # Ex : prédiction [0.2, 0.7, 0.1] label=0 → loss = -log(0.2) = 1.61
     criterion = nn.CrossEntropyLoss()
-
-    # ── Optimizer ──
-    # Adam : met à jour seulement les paramètres avec requires_grad=True
-    # filter(...) garde seulement les paramètres entraînables (FC)
     optimizer = optim.Adam(
         filter(lambda p: p.requires_grad, model.parameters()),
         lr=LEARNING_RATE
     )
-
-    # ── Learning Rate Scheduler ──
-    # Réduit le LR de 10x tous les 7 epochs
-    # epoch  1-7  : lr = 0.001
-    # epoch  8-14 : lr = 0.0001
-    # epoch 15-20 : lr = 0.00001
-    # → évite de "sauter" par-dessus le minimum de la loss
     scheduler = optim.lr_scheduler.StepLR(
         optimizer, step_size=7, gamma=0.1
     )
-
-    # ── Historique des métriques ──
     stats = {
         'train_loss': [],
         'train_accuracy': [],
@@ -562,7 +280,7 @@ def train_model(model, train_loader, val_loader, num_classes):
     }
 
     best_val_acc = 0.0
-    best_model_wts = None   # sauvegarde les meilleurs poids
+    best_model_wts = None
 
     print("\n[INFO] Début de l'entraînement...")
     print(f"       → Epochs     : {EPOCHS}")
@@ -592,61 +310,28 @@ def train_model(model, train_loader, val_loader, num_classes):
             # Envoyer sur GPU/CPU
             images = images.to(DEVICE)
             labels = labels.to(DEVICE)
-
-            # ── Remettre les gradients à zéro ──
-            # Si on ne fait pas ça, les gradients s'accumulent
-            # d'un batch à l'autre → mise à jour incorrecte
             optimizer.zero_grad()
-
-            # ── FORWARD PASS ──
-            # images → toutes les couches Conv → FC → logits
-            # shape outputs : (BATCH_SIZE, num_classes)
             outputs = model(images)
-
-            # ── CALCUL DE LA LOSS ──
-            # compare les logits avec les labels réels
             loss = criterion(outputs, labels)
-
-            # ── BACKWARD PASS ──
-            # calcule le gradient de chaque paramètre
-            # par rapport à la loss
             loss.backward()
-
-            # ── MISE À JOUR DES POIDS ──
-            # seulement les paramètres avec requires_grad=True
-            # = seulement la couche FC
             optimizer.step()
 
             # ── Métriques ──
             train_loss += loss.item() * images.size(0)
-            # torch.max(outputs, 1) retourne (valeur_max, index_max)
-            # l'index_max = la classe prédite
             _, predicted = torch.max(outputs, 1)
             train_correct += (predicted == labels).sum().item()
             train_total += labels.size(0)
-
-        # ════════════════════════════════════════════
-        #  PHASE DE VALIDATION
-        # ════════════════════════════════════════════
-        model.eval()   # mode évaluation
-        # désactive Dropout et BatchNorm
+        model.eval()
 
         val_loss = 0.0
         val_correct = 0
         val_total = 0
-
-        # torch.no_grad() : ne calcule pas les gradients
-        # → plus rapide et économise la mémoire
-        # → pas besoin de backward sur la validation
         with torch.no_grad():
             for images, labels in val_loader:
                 images = images.to(DEVICE)
                 labels = labels.to(DEVICE)
-
-                # FORWARD PASS seulement (pas de backward)
                 outputs = model(images)
                 loss = criterion(outputs, labels)
-
                 val_loss += loss.item() * images.size(0)
                 _, predicted = torch.max(outputs, 1)
                 val_correct += (predicted == labels).sum().item()
@@ -688,54 +373,11 @@ def train_model(model, train_loader, val_loader, num_classes):
     return model, stats
 
 
-# ============================================================
-#  SAUVEGARDE DANS .ZIP
-# ============================================================
-
 def save_to_zip(model, classes, stats, label_to_idx):
-    """
-    Sauvegarde le modèle entraîné + métadonnées dans un .zip
-
-    Pourquoi un .zip ?
-      → Le sujet demande explicitement un .zip
-      → Un seul fichier contient tout
-      → predict.py lit directement depuis ce .zip
-      → Utilisé pour calculer le SHA1 (signature.txt)
-
-    Contenu du .zip :
-      model.pth            ← poids du modèle (résultat entraînement)
-      classes.json         ← liste des 8 maladies + mapping index
-      training_stats.json  ← historique loss/accuracy par epoch
-
-    Process :
-      A. Sauvegarder model.pth  → torch.save(model.state_dict())
-      B. Sauvegarder classes.json → json.dump(classes + label_to_idx)
-      C. Sauvegarder training_stats.json → json.dump(stats)
-      D. Créer le .zip → zipfile.ZipFile
-      E. Ajouter les 3 fichiers dans le .zip
-      F. Supprimer les fichiers temporaires
-
-    Input :
-      model        : modèle entraîné
-      classes      : liste des classes ['Apple_healthy', ...]
-      stats        : historique {'train_loss': [...], ...}
-      label_to_idx : {'Apple_healthy': 0, ...}
-    """
 
     print(f"\n[INFO] Sauvegarde dans {OUTPUT_ZIP}...")
-
-    # ── A : sauvegarder les poids du modèle ──
-    # model.state_dict() retourne un dictionnaire
-    # avec tous les poids du modèle :
-    # {'fc.weight': tensor(...), 'fc.bias': tensor(...), ...}
-    # torch.save() le sérialise dans un fichier binaire
     torch.save(model.state_dict(), MODEL_FILE)
     print(f"       → {MODEL_FILE} sauvegardé")
-
-    # ── B : sauvegarder les classes ──
-    # predict.py a besoin de savoir que :
-    # index 0 = Apple_Black_rot
-    # index 1 = Apple_healthy ...
     classes_data = {
         'classes': classes,
         'label_to_idx': label_to_idx,

@@ -22,31 +22,27 @@ MORPH_KERNEL_SIZE = 15
 
 # ── Step 4 : ROI ──
 ROI_PADDING = 10
-ROI_BG_COLOR = (0, 255, 0)    # green background (BGR)
-ROI_RECT_COLOR = (255, 0, 0)    # blue rectangle   (BGR)
+ROI_BG_COLOR = (0, 255, 0)
+ROI_RECT_COLOR = (255, 0, 0)
 ROI_RECT_THICK = 2
 
 # ── Step 5 : Analyze Object ──
-CONTOUR_OUTER_COLOR = (255, 0, 255)   # magenta — outer contour
-CONTOUR_INNER_COLOR = (255, 0, 0)     # blue    — inner contours
-AXIS_COLOR = (255, 0, 255)   # magenta — main axis line
+CONTOUR_OUTER_COLOR = (255, 0, 255)
+CONTOUR_INNER_COLOR = (255, 0, 0)
+AXIS_COLOR = (255, 0, 255)
 CONTOUR_THICK = 2
 AXIS_THICK = 2
 
 # ── Step 6 : Pseudolandmarks ──
-LANDMARK_TOP_COLOR = (0, 165, 255)   # orange — top zone
-LANDMARK_MID_COLOR = (255, 0, 0)     # blue   — middle zone
-LANDMARK_BOT_COLOR = (255, 0, 255)   # magenta — bottom zone
-LANDMARK_CENTER_COLOR = (0, 255, 255)   # yellow  — center of mass
-LANDMARK_RADIUS = 5               # point size in pixels
+LANDMARK_TOP_COLOR = (0, 165, 255)
+LANDMARK_MID_COLOR = (255, 0, 0)
+LANDMARK_BOT_COLOR = (255, 0, 255)
+LANDMARK_CENTER_COLOR = (0, 255, 255)
+LANDMARK_RADIUS = 5
 
 # ── Multiprocessing ──
 NUM_WORKERS = None            # None = all CPU cores
 
-
-# ============================================================
-#  STEP 1 — Original image
-# ============================================================
 
 def load_image(image_path):
     if not os.path.exists(image_path):
@@ -62,19 +58,11 @@ def load_image(image_path):
     return image
 
 
-# ============================================================
-#  STEP 2 — Gaussian Blur
-# ============================================================
-
 def apply_gaussian_blur(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     blurred = cv2.GaussianBlur(gray, KERNEL_SIZE, SIGMA)
     return blurred
 
-
-# ============================================================
-#  STEP 3 — Mask
-# ============================================================
 
 def create_mask(image):
     height, width = image.shape[:2]
@@ -115,10 +103,6 @@ def create_mask(image):
     return clean_mask
 
 
-# ============================================================
-#  STEP 4 — ROI objects
-# ============================================================
-
 def apply_roi(image, mask):
     h_img, w_img = image.shape[:2]
 
@@ -155,10 +139,6 @@ def apply_roi(image, mask):
 
     return roi_image, bbox
 
-
-# ============================================================
-#  STEP 5 — Analyze Object
-# ============================================================
 
 def analyze_object(image, mask):
     analyzed_image = image.copy()
@@ -215,10 +195,6 @@ def analyze_object(image, mask):
 
     return analyzed_image, measurements
 
-
-# ============================================================
-#  STEP 6 — Pseudolandmarks
-# ============================================================
 
 def apply_pseudolandmarks(image, mask):
     landmark_image = image.copy()
@@ -297,10 +273,6 @@ def apply_pseudolandmarks(image, mask):
     return landmark_image, landmarks
 
 
-# ============================================================
-#  STEP 7 — Color Histogram
-# ============================================================
-
 def compute_color_histogram(image, mask):
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.set_title("Figure IV.7 : Color histogram", fontsize=13)
@@ -357,10 +329,6 @@ def compute_color_histogram(image, mask):
     return fig
 
 
-# ============================================================
-#  APPLY ALL TRANSFORMATIONS
-# ============================================================
-
 def apply_all_transformations(image):
     mask = create_mask(image)
     roi, _ = apply_roi(image, mask)
@@ -379,10 +347,6 @@ def apply_all_transformations(image):
         'measurements': measures,
     }
 
-
-# ============================================================
-#  DISPLAY — single image mode
-# ============================================================
 
 def display_transformations(image_path):
     original = load_image(image_path)
@@ -438,10 +402,6 @@ def display_transformations(image_path):
     # Show histogram in a separate figure (Figure IV.7)
     plt.show()
 
-
-# ============================================================
-#  SAVE — folder mode (one image worker)
-# ============================================================
 
 def save_single_image(image_path, dst_folder, mask_only=False):
     try:
@@ -518,10 +478,6 @@ def process_folder(src_folder, dst_folder, mask_only=False):
     print(f"[DONE] Results saved in : {dst_folder}")
 
 
-# ============================================================
-#  ARGUMENT PARSER
-# ============================================================
-
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='Transformation.py',
@@ -567,10 +523,6 @@ Examples :
 
     return parser
 
-
-# ============================================================
-#  ENTRY POINT
-# ============================================================
 
 if __name__ == '__main__':
 
